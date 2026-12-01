@@ -11,7 +11,6 @@ import numpy as np
 import jsbsim_env
 from jsbsim_env.envs.intercept import ACT_DIM, InterceptConfig, InterceptEnv
 from jsbsim_env.pure_pursuit import make_pure_pursuit
-from jsbsim_env.ppo_policy import make_ppo_policy
 
 Policy = Callable[[np.ndarray], np.ndarray]
 
@@ -86,6 +85,7 @@ if __name__ == "__main__":
     
     ppo_model_path = Path("models/ppo_intercept.zip")
     if ppo_model_path.exists():
+        from jsbsim_env.ppo_policy import make_ppo_policy
         policies["ppo"] = make_ppo_policy(ppo_model_path)
 
     for name, policy in policies.items():

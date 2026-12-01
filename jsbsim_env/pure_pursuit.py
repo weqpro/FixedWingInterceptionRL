@@ -3,8 +3,9 @@ import numpy as np
 
 # Import indices from the new environment structure
 from jsbsim_env.envs.intercept import (
+    ACT_AILERON, ACT_DIM, ACT_ELEVATOR,
     OBS_P, OBS_PITCH, OBS_Q, OBS_ROLL,
-    OBS_TARGET_DOWN, OBS_TARGET_FORWARD, OBS_TARGET_RIGHT
+    OBS_TARGET_DOWN, OBS_TARGET_FORWARD, OBS_TARGET_RIGHT,
 )
 
 def make_pure_pursuit(
@@ -33,6 +34,9 @@ def make_pure_pursuit(
         desired_pitch = math.atan2(-down, horizontal) if horizontal > 1e-3 else 0.0
         elevator = -(kp_pitch * (desired_pitch - obs[OBS_PITCH]) - kd_pitch * obs[OBS_Q])
 
-        return np.clip([aileron, elevator], -1.0, 1.0).astype(np.float32)
+        action = np.zeros(ACT_DIM, dtype=np.float32)  # rudder, throttle = 0 -> trim
+        action[ACT_AILERON] = aileron
+        action[ACT_ELEVATOR] = elevator
+        return np.clip(action, -1.0, 1.0)
 
     return policy

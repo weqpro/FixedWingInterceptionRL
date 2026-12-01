@@ -16,6 +16,7 @@ dependencies = [
   "numpy>=1.26",
   "tensorboard>=2.15",
   "tensorboardX>=2.6",
+  "stable-baselines3>=2.3",
 ]
 
 [project.optional-dependencies]

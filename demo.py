@@ -3,7 +3,7 @@ from pathlib import Path
 
 import jsbsim_env
 from jsbsim_env.envs.intercept import InterceptEnv
-from jsbsim_env.evaluate_p import evaluate_policy, zero_policy
+from jsbsim_env.evaluate import evaluate_policy, zero_policy
 from jsbsim_env.pure_pursuit import make_pure_pursuit
 from jsbsim_env.ppo_policy import make_ppo_policy
 from jsbsim_env.visualize import animate_paths, plot_paths
