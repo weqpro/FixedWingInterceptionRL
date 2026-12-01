@@ -1,6 +1,6 @@
 import numpy as np
 
-import jsbsim_env
+import jsbsim_env  # noqa: F401
 from jsbsim_env.envs import InterceptEnv
 from jsbsim_env.evaluate import zero_policy
 from jsbsim_env.visualize import animate_paths, plot_paths

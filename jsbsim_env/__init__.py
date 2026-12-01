@@ -1,9 +1,7 @@
-import gymnasium as gym
-from jsbsim_env.envs.intercept import InterceptConfig, InterceptEnv
+from gymnasium.envs.registration import register
 
-gym.register(
+# Truncation is handled inside the env (InterceptConfig.max_episode_steps).
+register(
     id="jsbsim_env/Intercept-v0",
-    entry_point="jsbsim_env.envs.intercept:InterceptEnv",
+    entry_point="jsbsim_env.envs:InterceptEnv",
 )
-
-__all__ = ["InterceptConfig", "InterceptEnv"]
