@@ -1,25 +1,28 @@
 import numpy as np
+from pathlib import Path
 
-import jsbsim_env  # noqa: F401
-from jsbsim_env.envs import InterceptEnv
+import jsbsim_env
+from jsbsim_env.envs.intercept import InterceptEnv
 from jsbsim_env.evaluate import evaluate_policy, zero_policy
+from jsbsim_env.pure_pursuit import make_pure_pursuit
+from jsbsim_env.ppo_policy import make_ppo_policy
 from jsbsim_env.visualize import animate_paths, plot_paths
-
-# --- Pure Pursuit / PPO (enable when ready) ---
-# from jsbsim_env.evaluate import make_pure_pursuit, make_ppo_policy
-# (or import Pure Pursuit from your teammate's module, e.g.
-#  from jsbsim_env.pure_pursuit import make_pure_pursuit)
 
 POLICIES = {
     "zero": zero_policy,
-    # "pure_pursuit": make_pure_pursuit(),
-    # "ppo": make_ppo_policy("models/ppo_intercept"),
+    "pure_pursuit": make_pure_pursuit(),
 }
-DEMO_POLICY = "zero"  # which policy to show in 3D: "zero" / "pure_pursuit" / "ppo"
+
+ppo_path = Path("models/ppo_intercept.zip")
+if ppo_path.exists():
+    POLICIES["ppo"] = make_ppo_policy(ppo_path)
+    DEMO_POLICY = "ppo"
+else:
+    DEMO_POLICY = "pure_pursuit"
 
 EVAL_SEEDS = list(range(20))
 DEMO_SEED = 0
-DEMO_TARGET_OFFSET = (600.0, 50.0, 0.0)  # forward, right, down, m
+DEMO_TARGET_OFFSET = (600.0, 50.0, 0.0)
 
 
 def fly(env, policy, seed, options=None):
@@ -35,7 +38,7 @@ def fly(env, policy, seed, options=None):
 
 
 if __name__ == "__main__":
-    # 1. metrics for every enabled policy over a fixed set of scenarios
+    # 1. Evaluate baseline and PPO metrics
     for name, policy in POLICIES.items():
         m = evaluate_policy(policy, EVAL_SEEDS)
         print(
@@ -43,7 +46,7 @@ if __name__ == "__main__":
             f"miss={m['miss_distance_mean_m']:.0f}m  smooth={m['control_smoothness']:.3f}"
         )
 
-    # 2. one episode of the chosen policy for the 3D visualisation
+    # 2. Run 3D demonstration episode for chosen policy
     env = InterceptEnv()
     plane, target, info = fly(
         env, POLICIES[DEMO_POLICY], DEMO_SEED, options={"target_offset_m": DEMO_TARGET_OFFSET}

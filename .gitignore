@@ -177,3 +177,13 @@ pyrightconfig.json
 
 # generated data
 data/
+
+# Project outputs
+models/
+tensorboard_logs/
+data/
+results/
+flight.html
+flight_live.html
+demo.html
+demo_live.html

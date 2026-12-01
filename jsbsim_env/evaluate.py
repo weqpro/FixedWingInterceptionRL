@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 import numpy as np
 
-import jsbsim_env  # noqa: F401  (registers the env)
-from jsbsim_env.envs import InterceptConfig, InterceptEnv
-from jsbsim_env.envs.intercept import ACT_DIM
+import jsbsim_env
+from jsbsim_env.envs.intercept import ACT_DIM, InterceptConfig, InterceptEnv
+from jsbsim_env.pure_pursuit import make_pure_pursuit
 
 Policy = Callable[[np.ndarray], np.ndarray]
 
@@ -45,7 +46,6 @@ def evaluate_policy(
     seeds: Sequence[int],
     config: InterceptConfig | None = None,
 ) -> dict:
-    """Run one episode per seed. The same seeds give the same scenarios for every policy."""
     env = InterceptEnv(config)
     try:
         episodes = [run_episode(env, policy, s) for s in seeds]
@@ -80,7 +80,14 @@ if __name__ == "__main__":
     policies: dict[str, Policy] = {
         "zero": zero_policy,
         "random": make_random_policy(),
+        "pure_pursuit": make_pure_pursuit(),
     }
+    
+    ppo_model_path = Path("models/ppo_intercept.zip")
+    if ppo_model_path.exists():
+        from jsbsim_env.ppo_policy import make_ppo_policy
+        policies["ppo"] = make_ppo_policy(ppo_model_path)
+
     for name, policy in policies.items():
         m = evaluate_policy(policy, seeds)
         print(
