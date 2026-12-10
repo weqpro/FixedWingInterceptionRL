@@ -1,4 +1,4 @@
-"""Fixed-wing interception of a stationary target, simulated with JSBSim.
+"""Fixed-wing interception of a target, simulated with JSBSim.
 
 The agent controls aileron, elevator, rudder and throttle around the
 level-flight trim and must fly the aircraft into a sphere around the target
@@ -23,6 +23,7 @@ import numpy as np
 from gymnasium import spaces
 
 FT_TO_M = 0.3048
+M_TO_FT = 1.0 / FT_TO_M
 
 _PLANET_FILE = Path(__file__).with_name("flat_earth.xml")
 
@@ -48,12 +49,19 @@ class InterceptConfig:
     sim_steps_per_action: int = 12
     max_episode_steps: int = 600
 
-    success_radius_m: float = 1.0
+    success_radius_m: float = 10.0
     min_agl_m: float = 15.0
 
     target_forward_m: tuple[float, float] = (800.0, 2000.0)
     target_right_m: tuple[float, float] = (-500.0, 500.0)
     target_down_m: tuple[float, float] = (-100.0, 100.0)
+    target_speed_range: tuple[float, float] = (0.0, 0.0)
+    target_turn_rate_range_deg_s: tuple[float, float] = (0.0, 0.0)
+
+    wind_north_range_m_s: tuple[float, float] = (0.0, 0.0)
+    wind_east_range_m_s: tuple[float, float] = (0.0, 0.0)
+    wind_down_range_m_s: tuple[float, float] = (0.0, 0.0)
+    wind_gust_std_m_s: float = 0.0
 
     progress_scale: float = 0.01
     success_bonus: float = 10.0
@@ -69,6 +77,24 @@ class InterceptConfig:
         ):
             if not getattr(self, name) > 0:
                 raise ValueError(f"{name} must be positive, got {getattr(self, name)}")
+        for name in (
+            "target_forward_m",
+            "target_right_m",
+            "target_down_m",
+            "target_speed_range",
+            "target_turn_rate_range_deg_s",
+            "wind_north_range_m_s",
+            "wind_east_range_m_s",
+            "wind_down_range_m_s",
+        ):
+            low, high = getattr(self, name)
+            if not low <= high:
+                raise ValueError(f"{name} must be (low, high) with low <= high, got {(low, high)}")
+        if self.target_speed_range[0] < 0:
+            raise ValueError(f"target_speed_range cannot be negative, got {self.target_speed_range}")
+        if self.wind_gust_std_m_s < 0:
+            raise ValueError(f"wind_gust_std_m_s cannot be negative, got {self.wind_gust_std_m_s}")
+
         for name in ("success_bonus", "failure_penalty"):
             if not getattr(self, name) >= 0:
                 raise ValueError(f"{name} must be non-negative, got {getattr(self, name)}")
@@ -137,7 +163,7 @@ ACT_DIM = 4
 
 
 class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
-    """Fly a fixed-wing aircraft into a sphere around a stationary target.
+    """Fly a fixed-wing aircraft into a sphere around a target.
 
     Action: ``[aileron, elevator, rudder, throttle]`` in [-1, 1]. The zero
     action is exactly the level-flight trim. Aileron, elevator and rudder are
@@ -181,6 +207,15 @@ class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
         self._trim_rudder = 0.0
         self._trim_throttle = 0.0
         self._target_ned = np.zeros(3)
+
+        self._target_speed = 0.0
+        self._target_heading_rad = 0.0
+        self._target_turn_rate_rad_s = 0.0
+        self._target_vel_ned = np.zeros(3)
+
+        self._wind_base_ned = np.zeros(3)
+        self._wind_gust_ned = np.zeros(3)
+
         self._prev_distance = 0.0
         self._min_distance = 0.0
         self._steps = 0
@@ -199,6 +234,17 @@ class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
         cfg = self.config
 
         self._fdm = self._new_fdm()
+        self._wind_base_ned = np.array(
+            [
+                float(self.np_random.uniform(*cfg.wind_north_range_m_s)),
+                float(self.np_random.uniform(*cfg.wind_east_range_m_s)),
+                float(self.np_random.uniform(*cfg.wind_down_range_m_s)),
+            ],
+            dtype=np.float64,
+        )
+        self._wind_gust_ned = np.zeros(3, dtype=np.float64)
+        self._apply_wind()
+
         start = self._aircraft_ned()
 
         if options is not None and "target_offset_m" in options:
@@ -222,6 +268,19 @@ class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
                 forward * math.cos(psi0) - right * math.sin(psi0),
                 forward * math.sin(psi0) + right * math.cos(psi0),
                 down,
+            ]
+        )
+
+        self._target_speed = float(self.np_random.uniform(*cfg.target_speed_range))
+        self._target_heading_rad = float(self.np_random.uniform(-math.pi, math.pi))
+        self._target_turn_rate_rad_s = math.radians(
+            float(self.np_random.uniform(*cfg.target_turn_rate_range_deg_s))
+        )
+        self._target_vel_ned = np.array(
+            [
+                self._target_speed * math.cos(self._target_heading_rad),
+                self._target_speed * math.sin(self._target_heading_rad),
+                0.0,
             ]
         )
 
@@ -259,19 +318,41 @@ class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
         # Engine 0 only; multi-engine aircraft need fcs/throttle-cmd-norm[i] for each.
         fdm["fcs/throttle-cmd-norm"] = self._throttle_cmd(action[ACT_THROTTLE])
 
+        if cfg.wind_gust_std_m_s > 0.0:
+            tau_s = 2.0
+            dt_step = cfg.agent_dt_s
+            alpha = math.exp(-dt_step / tau_s)
+            sigma = cfg.wind_gust_std_m_s * math.sqrt(max(0.0, 1.0 - alpha * alpha))
+            self._wind_gust_ned = alpha * self._wind_gust_ned + self.np_random.normal(
+                0.0, sigma, size=3
+            )
+            self._apply_wind()
+
         reason: EndReason | None = None
         distance = self._prev_distance
         prev_pos = self._aircraft_ned()
+
+        dt = 1.0 / cfg.sim_hz
         for _ in range(cfg.sim_steps_per_action):
             if not fdm.run():
                 reason = EndReason.SIM_FAILURE
                 break
+            prev_target = self._target_ned.copy()
+            if self._target_speed > 0.0:
+                self._target_heading_rad += self._target_turn_rate_rad_s * dt
+                self._target_vel_ned[0] = self._target_speed * math.cos(self._target_heading_rad)
+                self._target_vel_ned[1] = self._target_speed * math.sin(self._target_heading_rad)
+                self._target_ned = self._target_ned + self._target_vel_ned * dt
+
             pos = self._aircraft_ned()
             distance = float(np.linalg.norm(self._target_ned - pos))
             if not math.isfinite(distance):
                 reason = EndReason.NUMERICAL_ERROR
                 break
-            closest = _segment_point_distance(prev_pos, pos, self._target_ned)
+            # Relative segment distance handles simultaneous aircraft + target motion
+            closest = _segment_point_distance(
+                prev_pos - prev_target, pos - self._target_ned, np.zeros(3)
+            )
             self._min_distance = min(self._min_distance, closest)
             prev_pos = pos
             if closest < cfg.success_radius_m:
@@ -357,6 +438,13 @@ class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
         self._trim_throttle = fdm["fcs/throttle-cmd-norm"]
         return fdm
 
+    def _apply_wind(self) -> None:
+        assert self._fdm is not None
+        wind = self._wind_base_ned + self._wind_gust_ned
+        self._fdm["atmosphere/wind-north-fps"] = float(wind[0] * M_TO_FT)
+        self._fdm["atmosphere/wind-east-fps"] = float(wind[1] * M_TO_FT)
+        self._fdm["atmosphere/wind-down-fps"] = float(wind[2] * M_TO_FT)
+
     def _throttle_cmd(self, a: float) -> float:
         """Map a throttle action in [-1, 1] to a command in [0, 1].
 
@@ -422,4 +510,6 @@ class InterceptEnv(gym.Env[np.ndarray, np.ndarray]):
             "sim_time_s": self._fdm["simulation/sim-time-sec"],
             "aircraft_ned_m": self._aircraft_ned(),
             "target_ned_m": self._target_ned.copy(),
+            "target_vel_ned_m_s": self._target_vel_ned.copy(),
+            "wind_ned_m_s": (self._wind_base_ned + self._wind_gust_ned).copy(),
         }

@@ -187,3 +187,12 @@ flight.html
 flight_live.html
 demo.html
 demo_live.html
+.DS_Store
+
+# Local artifacts & logs
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.pytest_cache/
+tensorboard_logs/

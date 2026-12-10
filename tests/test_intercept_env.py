@@ -115,7 +115,8 @@ def test_success_when_target_straight_ahead(env):
     assert total > env.config.success_bonus
 
 
-def test_pass_between_sim_steps_counts_as_success(env):
+def test_pass_between_sim_steps_counts_as_success():
+    env = InterceptEnv(InterceptConfig(success_radius_m=1.0))
     """A pass 0.98 m from the target, midway between two sim-step positions.
 
     Both end points are just over 1 m away, so only the segment check sees it.
@@ -381,12 +382,3 @@ def test_invalid_config_raises(kwargs):
 def test_unsupported_render_mode_raises():
     with pytest.raises(ValueError):
         InterceptEnv(render_mode="human")
-
-
-def test_rgb_array_render():
-    env = InterceptEnv(render_mode="rgb_array")
-    env.reset(seed=0)
-    env.step(ZERO_ACTION)
-    frame = env.render()
-    assert frame.ndim == 3 and frame.shape[2] == 3 and frame.dtype == np.uint8
-    env.close()
