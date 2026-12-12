@@ -21,7 +21,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
 from jsbsim_env.envs.intercept import InterceptConfig, InterceptEnv
-from online_adaptation import OnlineAdaptiveLeadTracker
+from jsbsim_env.adaptation import OnlineAdaptiveLeadTracker
 from train_moving_ppo import MOVING_TARGET_CONFIG, linear_schedule
 
 

@@ -175,24 +175,21 @@ pyrightconfig.json
 
 # End of https://www.toptal.com/developers/gitignore/api/python
 
-# generated data
-data/
-
 # Project outputs
-models/
-tensorboard_logs/
 data/
 results/
+tensorboard_logs/
 flight.html
 flight_live.html
 demo.html
 demo_live.html
-.DS_Store
+# JSBSim writes this log on every run
+JSBout*.csv
 
-# Local artifacts & logs
-.venv/
-__pycache__/
-*.pyc
+# Models: ignore checkpoints, keep the two final models
+models/*
+!models/ppo_intercept_moving.zip
+!models/ppo_intercept_wind.zip
+
+# OS
 .DS_Store
-.pytest_cache/
-tensorboard_logs/

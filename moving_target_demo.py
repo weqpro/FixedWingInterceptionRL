@@ -19,8 +19,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from jsbsim_env.envs.intercept import InterceptConfig, InterceptEnv
-from jsbsim_env.pure_pursuit import make_pure_pursuit
-from train_moving_ppo import MOVING_TARGET_CONFIG, make_moving_ppo_policy
+from jsbsim_env.policies import make_moving_ppo_policy, make_pure_pursuit
+from jsbsim_env.scenarios import MOVING_TARGET_CONFIG
 
 
 @dataclass

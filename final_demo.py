@@ -12,16 +12,16 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import math
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 import webbrowser
 
 import numpy as np
 
 from jsbsim_env.envs.intercept import InterceptEnv
-from online_adaptation import make_adaptive_ppo_policy
-from train_moving_ppo import _extract_ned_rel_and_ac_vel, make_moving_ppo_policy
-from wind_evaluation import WIND_SCENARIOS, make_pure_pursuit_policy
+from jsbsim_env.observations import extract_ned_rel_and_ac_vel
+from jsbsim_env.policies import (WIND_MODEL, WIND_MODEL, make_adaptive_ppo_policy,
+                                 make_moving_ppo_policy, make_pure_pursuit)
+from jsbsim_env.scenarios import WIND_SCENARIOS
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -32,7 +32,7 @@ def load_policies() -> dict[str, dict]:
     registry: dict[str, dict] = {
         "Pure Pursuit": {
             "color": "#94a3b8",
-            "factory": make_pure_pursuit_policy,
+            "factory": make_pure_pursuit,
         },
         "Frozen Moving PPO": {
             "color": "#38bdf8",
@@ -71,7 +71,7 @@ def simulate_episode(regime_name: str, seed: int) -> dict:
 
         # Integrate aircraft ENU position [East, North, Alt] from onboard NED velocity
         ac_enu = np.array([0.0, 0.0, 500.0], dtype=np.float64)
-        rel_ned, _ = _extract_ned_rel_and_ac_vel(obs)
+        rel_ned, _ = extract_ned_rel_and_ac_vel(obs)
         tgt_enu = ac_enu + np.array([rel_ned[1], rel_ned[0], -rel_ned[2]], dtype=np.float64)
 
         ac_pts: list[list[float]] = [[round(float(v), 2) for v in ac_enu]]
@@ -94,7 +94,7 @@ def simulate_episode(regime_name: str, seed: int) -> dict:
             done = terminated or truncated
             step_idx += 1
 
-            rel_ned, ac_vel_ned = _extract_ned_rel_and_ac_vel(obs)
+            rel_ned, ac_vel_ned = extract_ned_rel_and_ac_vel(obs)
             ac_enu = ac_enu + np.array(
                 [ac_vel_ned[1], ac_vel_ned[0], -ac_vel_ned[2]], dtype=np.float64
             ) * 0.1
