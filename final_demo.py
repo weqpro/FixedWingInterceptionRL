@@ -19,7 +19,7 @@ import numpy as np
 
 from jsbsim_env.envs.intercept import InterceptEnv
 from jsbsim_env.observations import extract_ned_rel_and_ac_vel
-from jsbsim_env.policies import (WIND_MODEL, WIND_MODEL, make_adaptive_ppo_policy,
+from jsbsim_env.policies import (MOVING_MODEL, WIND_MODEL, make_adaptive_ppo_policy,
                                  make_moving_ppo_policy, make_pure_pursuit)
 from jsbsim_env.scenarios import WIND_SCENARIOS
 
@@ -36,14 +36,14 @@ def load_policies() -> dict[str, dict]:
         },
         "Frozen Moving PPO": {
             "color": "#38bdf8",
-            "factory": lambda: make_moving_ppo_policy("models/ppo_intercept_moving.zip"),
+            "factory": lambda: make_moving_ppo_policy(MOVING_MODEL),
         },
         "Moving PPO + Adapt": {
             "color": "#fb923c",
-            "factory": lambda: make_adaptive_ppo_policy("models/ppo_intercept_moving.zip"),
+            "factory": lambda: make_adaptive_ppo_policy(MOVING_MODEL),
         },
     }
-    wind_weights = Path("models/ppo_intercept_wind.zip")
+    wind_weights = WIND_MODEL
     if wind_weights.exists():
         registry["LOTF Wind PPO+Adapt"] = {
             "color": "#4ade80",
