@@ -1,40 +1,94 @@
 # Fixed-Wing Interception RL
 
-**Online adaptation of an RL policy for intercepting a target with a fixed-wing aircraft**
+**Teaching a fixed-wing aircraft to catch a moving target with reinforcement learning**
 
-A reproducible reinforcement learning pipeline built on the [JSBSim](https://github.com/JSBSim-Team/jsbsim) flight dynamics engine. A Cessna 172 has to fly into a sphere around a target before time runs out or it hits the ground. The long-term goal is a policy that keeps adapting *during flight* to conditions it never saw in training, such as wind or model errors.
+A reinforcement learning pipeline built on the [JSBSim](https://github.com/JSBSim-Team/jsbsim) flight dynamics engine. A Cessna 172 has to fly into a 10 m sphere around a target that keeps moving and turning, in calm air and in wind of growing strength. The pilot is a PPO policy that controls all four main controls of the aircraft. On top of it runs a rule-based online adaptation layer.
 
 > Semester project for the *Artificial Intelligence* course, Faculty of Applied Sciences, Ukrainian Catholic University (2026).
+
+![Interception demo](eval_plots/demo_intercept_animation.gif)
+
+---
+
+## Contents
+
+- [Motivation](#motivation)
+- [Results](#results)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Environment](#environment)
+- [Policies](#policies)
+- [Training](#training)
+- [Evaluation](#evaluation)
+- [Limitations](#limitations)
+- [Project structure](#project-structure)
+- [Team](#team)
+- [References](#references)
 
 ---
 
 ## Motivation
 
-Intercepting a target with a fixed-wing aircraft is a hard continuous-control problem. The dynamics are nonlinear and underactuated, the control axes are aerodynamically coupled, and the aircraft can stall. Most RL approaches train a policy offline and then freeze it, so performance drops as soon as real flight conditions differ from the training ones.
+Intercepting a target with a fixed-wing aircraft is a hard continuous-control problem. The plane cannot hover or stop. It turns by banking, loses speed in tight turns, and wind keeps pushing it off its path. Its control axes are coupled, and it can stall.
 
-We take the *Learning on the Fly* framework \[1\], originally developed for quadrotors, and adapt it to:
+The idea comes from *Learning on the Fly* \[1\], where a quadrotor controller keeps adapting during flight. We moved this setup to:
 
 - **a different platform:** a fixed-wing aircraft instead of a quadrotor;
-- **a different task:** intercepting a target instead of tracking a trajectory;
-- **a different simulator:** the aerodynamic engine JSBSim.
+- **a different task:** intercepting a moving target instead of tracking a trajectory;
+- **a different simulator:** JSBSim.
 
-## Project status
+JSBSim is not differentiable, so the gradient-based adaptation from \[1\] could not be used here. Our adaptation is rule-based and sits on top of a frozen policy (see [Online adaptation](#online-adaptation)).
 
-The project is at the **pre-midterm stage**. The current goal is a working simulation environment, the first baselines and an initial benchmark.
+## Results
 
-| Component | Status |
-| --- | --- |
-| JSBSim setup and aircraft model check | Done |
-| Interception environment (Gymnasium API, spaces, reward) | Done |
-| Evaluation metrics (SR, TTI, miss distance, smoothness) | Done |
-| Interactive 3D visualization (static and animated) | Done |
-| Trivial baselines (zero and random policies) | Done |
-| Moving target generator | In progress |
-| Pure Pursuit baseline | Done |
-| Offline PPO baseline | Done |
-| First benchmark | In progress |
+Four policies, four wind regimes, the same 200 episodes per regime. The target always moves at 10 to 25 m/s and turns at up to 3°/s. A hit is a pass within 10 m.
 
-> **Note:** the target is currently **stationary**. Maneuvering targets, wind disturbances and online adaptation come after the midterm.
+![Wind benchmark](eval_plots/wind_adaptation_benchmark.png)
+
+| Wind regime | Policy | Success rate (95% CI) | Hits / crashes | Closest pass, m (mean / median / p90) | Time to intercept |
+| --- | --- | --- | --- | --- | --- |
+| Calm | Pure Pursuit | 0.15 (0.11–0.21) | 30 / 0 | 36.9 / 30.0 / 73.7 | 30.9 s |
+| | Moving PPO (frozen) | 0.93 (0.88–0.95) | 185 / 0 | 9.9 / 9.9 / 10.0 | 29.1 s |
+| | Moving PPO + adapt | 0.94 (0.89–0.96) | 187 / 0 | 9.9 / 9.9 / 10.0 | 29.0 s |
+| | **Wind PPO + adapt** | **0.96** (0.93–0.98) | 193 / 0 | 10.0 / 9.9 / 10.0 | 28.8 s |
+| Moderate crosswind, 8 m/s | Pure Pursuit | 0.21 (0.16–0.28) | 43 / 0 | 35.6 / 26.8 / 78.7 | 32.6 s |
+| | Moving PPO (frozen) | 0.89 (0.83–0.92) | 177 / 0 | 11.5 / 9.9 / 10.2 | 28.6 s |
+| | Moving PPO + adapt | 0.89 (0.83–0.92) | 177 / 0 | 11.5 / 9.9 / 10.2 | 28.6 s |
+| | **Wind PPO + adapt** | **0.93** (0.89–0.96) | 186 / 0 | 11.0 / 9.9 / 10.0 | 29.3 s |
+| Strong wind + draft, 14 m/s | Pure Pursuit | 0.30 (0.25–0.37) | 61 / 0 | 35.0 / 21.6 / 75.0 | 36.3 s |
+| | Moving PPO (frozen) | 0.71 (0.65–0.77) | 143 / 0 | 28.8 / 9.9 / 31.9 | 27.5 s |
+| | Moving PPO + adapt | 0.72 (0.65–0.78) | 144 / 0 | 28.6 / 9.9 / 31.3 | 27.4 s |
+| | **Wind PPO + adapt** | **0.79** (0.73–0.84) | 158 / 0 | 26.5 / 9.9 / 24.1 | 27.9 s |
+| Gusty turbulence, 12 ± 3.5 m/s | Pure Pursuit | 0.28 (0.23–0.35) | 57 / 0 | 33.3 / 21.9 / 69.5 | 34.3 s |
+| | Moving PPO (frozen) | 0.72 (0.66–0.78) | 145 / 0 | 21.8 / 9.9 / 20.8 | 27.9 s |
+| | Moving PPO + adapt | 0.72 (0.66–0.78) | 145 / 0 | 21.7 / 9.9 / 21.0 | 27.9 s |
+| | **Wind PPO + adapt** | **0.80** (0.73–0.85) | 159 / 0 | 20.3 / 9.9 / 16.3 | 29.2 s |
+
+*Wind PPO + adapt* is the final model (labelled "LOTF Wind PPO+Adapt" in the plots and the demo). *Moving PPO* was trained without wind. Closest pass is taken over all episodes, so its median sits at the hit radius for every PPO policy.
+
+What the numbers say:
+
+- **PPO beats Pure Pursuit by a wide margin** in every regime: 0.79 to 0.96 against 0.15 to 0.30.
+- **No policy ever crashes.** Every failure is a timeout after a pass that missed the sphere.
+- **Training in wind is what helps in wind.** In strong wind and gusts the wind-trained model is 7 to 8 points ahead of the model trained without wind.
+- **The rule-based adaptation adds almost nothing.** On the same model it changes the success rate by at most one point.
+
+### Where the moving-target PPO struggles
+
+No wind, 200 episodes, Moving PPO against Pure Pursuit. Miss distances are over failed episodes only.
+
+| Target | Episodes | Pure Pursuit SR (miss) | Moving PPO SR (miss) | PPO lead angle |
+| --- | --- | --- | --- | --- |
+| Slow, 10–15 m/s | 59 | 0.10 (38.5 m) | 1.00 (–) | +3.3° |
+| Medium, 15–20 m/s | 62 | 0.24 (45.6 m) | 0.97 (10.9 m) | +4.5° |
+| Fast, 20–25 m/s | 79 | 0.20 (47.1 m) | 0.87 (20.2 m) | +7.3° |
+| Crossing / head-on | 105 | 0.16 (48.2 m) | 0.97 (12.1 m) | +4.9° |
+| Tail chase (target fleeing) | 95 | 0.21 (38.8 m) | 0.91 (20.8 m) | +5.6° |
+| Sharp turn, > 1.5°/s | 93 | 0.14 (43.6 m) | 0.90 (11.1 m) | +5.7° |
+
+Overall: Moving PPO 0.94 (188 hits, 12 timeouts), Pure Pursuit 0.18. Fast and fleeing targets are the hardest. On those the plane aims too far ahead, because the intercept-point estimate assumes the target flies straight.
+
+![Moving-target scenarios](eval_plots/moving_scenarios_2x2.png)
 
 ---
 
@@ -43,49 +97,48 @@ The project is at the **pre-midterm stage**. The current goal is a working simul
 Requires **Python 3.11+**.
 
 ```bash
-git clone <REPO_URL>
+git clone https://github.com/weqpro/FixedWingInterceptionRL.git
 cd FixedWingInterceptionRL
 
 pip install -e .            # core dependencies
 pip install -e ".[dev]"     # + pytest, ruff, pre-commit
 ```
 
-Core dependencies: `gymnasium`, `jsbsim`, `numpy`, `plotly`, `tensorboard`, `stable-baselines3`. The JSBSim Python package ships with its aircraft models, so no extra downloads are needed.
+Core dependencies: `gymnasium`, `jsbsim`, `stable-baselines3`, `numpy`, `matplotlib`, `plotly`, `tensorboard`. The JSBSim Python package ships with its aircraft models, so nothing else has to be downloaded.
+
+The two final models are in the repository:
+
+| File | Model |
+| --- | --- |
+| `models/ppo_intercept_moving.zip` | PPO for a moving target, trained without wind |
+| `models/ppo_intercept_wind.zip` | The same model fine-tuned in random wind (final model) |
 
 ## Quick start
 
-### Run the demo
+### Interactive 3D demo
 
 ```bash
-python demo_p.py
+python final_demo.py
 ```
 
-The demo does two things:
+Starts a small local web app at `http://127.0.0.1:8765` and opens it in the browser. You pick a wind regime and a seed, and it flies live JSBSim episodes with all four policies and shows the 3D paths and telemetry side by side.
 
-1. Evaluates every enabled policy on 20 fixed scenarios and prints the metrics.
-2. Flies one episode and saves two interactive 3D views, `flight.html` (static trajectory) and `flight_live.html` (real-time animation). Both open in your browser automatically.
-
-To choose which policy is shown in 3D, change `DEMO_POLICY` at the top of `demo_p.py`.
-
-If `models/ppo_intercept.zip` exists, the demo automatically evaluates the PPO policy alongside the baselines and uses it for the 3D flight.
-
-### Compare baselines
+### Static demo images
 
 ```bash
-python -m jsbsim_env.evaluate_p
+python moving_target_demo.py
 ```
 
-### Train PPO
+Compares Pure Pursuit and Moving PPO on three scenarios and saves `eval_plots/demo_3d_scenarios.png` and `eval_plots/demo_intercept_animation.gif`. Use `--model PATH` to pick another model and `--seeds A B C` to pick the scenarios.
+
+### Reproduce the benchmark
 
 ```bash
-python train_ppo.py
+python evaluate.py --mode wind --seeds 200      # 4 policies x 4 wind regimes
+python evaluate.py --mode moving --seeds 200    # target-type breakdown, no wind
 ```
 
-The model is saved to `models/ppo_intercept.zip`. Intermediate checkpoints are saved every 100 000 steps under `models/`. Training progress is logged to `tensorboard_logs/`:
-
-```bash
-tensorboard --logdir tensorboard_logs
-```
+Without `--seeds` each run uses 20 episodes, which is enough for a quick check. One episode takes about 1.5 s on a laptop CPU, so the full wind benchmark (3 200 episodes) runs for over an hour. Wind seeds start at 200 and moving seeds at 0; change this with `--base-seed`.
 
 ### Use the environment directly
 
@@ -104,44 +157,59 @@ while not done:
     obs, reward, terminated, truncated, info = env.step(action)
     done = terminated or truncated
 
-print(info["end_reason"] or "timeout", f"{info['distance_m']:.0f} m to target")
+print(info["end_reason"] or "timeout", f"closest pass {info['min_distance_m']:.0f} m")
 env.close()
+```
+
+To fly a trained policy, use the policy factories. Every policy takes the raw 13-value observation and returns a 4-value action:
+
+```python
+from jsbsim_env.envs import InterceptEnv
+from jsbsim_env.policies import WIND_MODEL, make_adaptive_ppo_policy
+from jsbsim_env.scenarios import WIND_SCENARIOS
+
+env = InterceptEnv(WIND_SCENARIOS["4. Gusty Turbulence (12±3.5 m/s)"])
+policy = make_adaptive_ppo_policy(WIND_MODEL)
+
+obs, info = env.reset(seed=0)
+done = False
+while not done:
+    obs, reward, terminated, truncated, info = env.step(policy(obs))
+    done = terminated or truncated
+print(info["is_success"])
 ```
 
 ---
 
 ## Environment
 
+`jsbsim_env/envs/intercept.py`, class `InterceptEnv`.
+
 ### Scenario
 
-Each episode starts with a **Cessna 172** (`c172x`) in trimmed level flight at 3000 ft and 100 kts, heading east. The start point is over Lviv (49.8°N, 24.0°E). The target spawns at a random offset from the start position:
-
-| Direction | Range |
+| Parameter | Value |
 | --- | --- |
-| Forward | 800 to 2000 m |
-| Right | −500 to 500 m |
-| Down | −100 to 100 m |
+| Aircraft | Cessna 172 (JSBSim model `c172x`) |
+| Start | trimmed level flight, 3000 ft, 100 kt, heading east |
+| World | flat, non-rotating earth (`flat_earth.xml`), NED coordinates in metres |
+| Target spawn | 0.8–2 km ahead, ±500 m to the side, ±100 m in height |
+| Target motion | random heading, 10–25 m/s, constant turn rate up to ±3°/s, level flight |
+| Hit | within 10 m of the target |
+| Physics / policy rate | 120 Hz / 10 Hz (one action per 12 physics steps) |
+| Episode length | up to 600 policy steps (60 s) |
 
-The episode is a **success** once the aircraft gets within **50 m** of the target. This is checked on every simulator step, so even a fast fly-through counts.
-
-A fresh JSBSim instance is created and trimmed for every episode. This keeps state from leaking between episodes and makes resets deterministic for a given seed.
-
-### Timing
-
-- Physics runs at **120 Hz**.
-- The agent acts every 12 simulator steps, i.e. at **10 Hz** (0.1 s per action).
-- An episode is truncated after **600 agent steps**, which is 60 s of flight.
+A fresh JSBSim instance is created and trimmed for every episode, so resets are deterministic for a given seed. The hit check runs on the segment flown in each physics step, so a fast fly-through between two steps still counts.
 
 ### Action space
 
-`Box(-1, 1, shape=(2,))`
+`Box(-1, 1, shape=(4,))`. The zero action is exactly the trimmed level flight.
 
 | Index | Control | Meaning |
 | --- | --- | --- |
-| 0 | Aileron | Offset from the trimmed aileron position |
-| 1 | Elevator | Elevator command on top of the pitch trim |
-
-A zero action keeps the aircraft exactly in its trimmed state. Rudder and throttle are held at their trim values. Out-of-range actions are clipped.
+| 0 | Aileron | added to the trimmed aileron |
+| 1 | Elevator | added on top of the pitch trim; positive pitches the nose down |
+| 2 | Rudder | added to the trimmed rudder; positive yaws left |
+| 3 | Throttle | −1 idle, 0 trim setting, +1 full power |
 
 ### Observation space
 
@@ -149,65 +217,64 @@ A zero action keeps the aircraft exactly in its trimmed state. Rudder and thrott
 
 | Index | Quantity | Unit |
 | --- | --- | --- |
-| 0 | Roll | rad |
-| 1 | Pitch | rad |
-| 2–3 | sin / cos of heading | — |
+| 0–1 | Roll, pitch | rad |
+| 2–3 | sin / cos of heading | – |
 | 4–6 | Roll, pitch, yaw rates (p, q, r) | rad/s |
 | 7 | True airspeed | m/s |
 | 8 | Height above ground | m |
 | 9 | Vertical speed (+ = climbing) | m/s |
-| 10–12 | Target offset: forward, right, down | m |
+| 10–12 | Target offset: forward, right, down, in the heading frame | m |
 
-Heading is encoded as sin/cos to avoid the jump from 2π to 0. The target offset is expressed in the aircraft's **heading frame**, so the policy does not depend on the absolute world heading.
+The policy sees only these onboard values. It does not see the target velocity or the wind; those are estimated (see [PPO](#ppo)).
+
+### Wind
+
+Wind is a constant vector drawn at the start of each episode plus optional gusts. Gusts follow a first-order random process with a 2 s time constant and are updated every policy step. The four benchmark regimes live in `jsbsim_env/scenarios.py`:
+
+| Regime | Wind |
+| --- | --- |
+| Calm | none |
+| Moderate crosswind | horizontal, up to 8 m/s per axis |
+| Strong wind + draft | horizontal up to 14 m/s, vertical up to 2.5 m/s |
+| Gusty turbulence | horizontal up to 12 m/s, vertical up to 1.5 m/s, gusts std 3.5 m/s |
 
 ### Reward
 
+The environment reward is the same for all training stages and is the only reward used in evaluation:
+
 ```
 reward = 0.01 × (metres closed toward the target this step)
-       + 10   on success
+       + 10   on a hit
        − 10   on crash, numerical error or simulator failure
 ```
 
-The dense progress term rewards getting closer, and the terminal terms make the outcome of the episode matter.
+Extra reward shaping is added by the training wrappers (see [Training](#training)).
 
-### Episode termination
+### Episode end
 
 | `end_reason` | Condition | Type |
 | --- | --- | --- |
-| `success` | Within 50 m of the target | terminated |
-| `crash` | Below 15 m above ground | terminated |
-| `numerical_error` | Non-finite state | terminated |
+| `success` | within 10 m of the target | terminated |
+| `crash` | below 15 m above ground | terminated |
+| `numerical_error` | non-finite state | terminated |
 | `sim_failure` | JSBSim stopped running | terminated |
-| `None` | 600 agent steps reached | truncated |
+| `None` | 600 policy steps reached | truncated |
 
-### Info dictionary
-
-| Key | Description |
-| --- | --- |
-| `distance_m` | Current distance to the target |
-| `end_reason` | `EndReason`, or `None` while running or on truncation |
-| `is_success` | `True` if the target was reached |
-| `sim_time_s` | Simulation time |
-| `aircraft_ned_m` | Aircraft position (north, east, down) relative to the origin |
-| `target_ned_m` | Target position (north, east, down) relative to the origin |
+`info` also holds `distance_m`, `min_distance_m`, `is_success`, `sim_time_s`, `aircraft_ned_m`, `target_ned_m` and `wind_ned_m_s`.
 
 ### Configuration
 
-All parameters live in the frozen dataclass `InterceptConfig`, which validates them on creation:
+All parameters live in the frozen dataclass `InterceptConfig`, which checks them on creation:
 
 ```python
-from jsbsim_env.envs import InterceptConfig, InterceptEnv
+from dataclasses import replace
+from jsbsim_env.scenarios import MOVING_TARGET_CONFIG
 
-config = InterceptConfig(
-    success_radius_m=30.0,
-    target_forward_m=(1000.0, 3000.0),
-    max_episode_steps=900,
-)
+config = replace(MOVING_TARGET_CONFIG, success_radius_m=20.0, wind_gust_std_m_s=2.0)
 env = InterceptEnv(config)
-# or: gym.make("jsbsim_env/Intercept-v0", config=config)
 ```
 
-You can also place the target at a fixed offset for a single episode:
+A fixed target offset can be set for one episode:
 
 ```python
 obs, info = env.reset(options={"target_offset_m": (600.0, 50.0, 0.0)})  # forward, right, down
@@ -215,144 +282,170 @@ obs, info = env.reset(options={"target_offset_m": (600.0, 50.0, 0.0)})  # forwar
 
 ---
 
-## Evaluation
+## Policies
 
-`evaluate_policy` runs one episode per seed. The same seeds produce the same scenarios, so every policy is tested under identical conditions. A policy is any function `obs -> action`:
+All policies are in `jsbsim_env/policies/` and map the raw 13-value observation to a 4-value action.
 
-```python
-from jsbsim_env.evaluate_p import evaluate_policy
+### Pure Pursuit (baseline)
 
-def my_policy(obs):
-    return [0.0, -0.1]  # aileron, elevator
+`make_pure_pursuit()`. Classic guidance with no learning: it always points the nose at the target's current position.
 
-metrics = evaluate_policy(my_policy, seeds=range(20))
-print(metrics["success_rate"])
-```
+- **Roll:** bank toward the bearing to the target (2 × bearing, limited to ±35°), PD loop on the aileron.
+- **Pitch:** pitch toward the elevation angle to the target (limited to ±25°), PD loop on the elevator.
+- **Rudder:** small correction toward the target plus yaw damping.
+- **Throttle:** holds about 55 m/s airspeed.
 
-### Metrics
-
-| Metric | Definition | Better |
-| --- | --- | --- |
-| **Success Rate (SR)** | Fraction of episodes that reached the target | ↑ |
-| **Time-to-Intercept (TTI)** | Mean simulation time to reach the target, over successful episodes only | ↓ |
-| **Miss Distance** | Mean closest approach to the target, over failed episodes only | ↓ |
-| **Control Smoothness** | Mean \|aₜ − aₜ₋₁\| across both control channels; penalizes high-frequency control surface oscillation | ↓ |
-
-## Baselines
-
-### Pure Pursuit
-
-A geometric guidance law that steers the aircraft toward the target at all times by minimising the Line-of-Sight (LOS) angle error. Both channels use proportional-derivative (PD) control.
-
-**Lateral channel (bank-to-turn)**
-
-The bearing to the target in the aircraft's heading frame is `atan2(right, forward)`. A desired roll angle is computed by scaling the bearing and clamping to ±35°. A PD controller then drives the aileron:
-
-```
-desired_roll = clip(k_roll × bearing,  ±max_bank)
-aileron      = kp_roll × (desired_roll − roll) − kd_roll × p
-```
-
-**Longitudinal channel**
-
-The elevation angle to the target is `atan2(−down, horizontal_distance)`. A PD controller drives the elevator. Note that in JSBSim a **negative** elevator command raises the nose:
-
-```
-desired_pitch = atan2(−down, horizontal)
-elevator      = −( kp_pitch × (desired_pitch − pitch) − kd_pitch × q )
-```
-
-**Tuned gains**
-
-| Parameter | Value | Role |
-| --- | --- | --- |
-| `k_roll` | 1.0 | LOS bearing → desired roll |
-| `max_bank_deg` | 35° | Maximum bank angle |
-| `kp_roll` | 2.0 | Roll proportional gain |
-| `kd_roll` | 0.5 | Roll derivative gain (damps via roll rate p) |
-| `kp_pitch` | 3.0 | Pitch proportional gain |
-| `kd_pitch` | 0.5 | Pitch derivative gain (damps via pitch rate q) |
+Because it chases where the target *is* rather than where it *will be*, it usually ends up behind a moving target.
 
 ### PPO
 
-Offline Proximal Policy Optimisation using [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3).
+`make_moving_ppo_policy(path)`. A Stable-Baselines3 PPO policy with separate actor and critic networks, each 2 × 64 units with `tanh`.
 
-**Architecture:** default SB3 `MlpPolicy` — two hidden layers of 64 units each with `tanh` activations and a shared actor-critic backbone.
+The network gets 19 inputs:
 
-**Observation scaling**
+- the 13 observation values, scaled to roughly [−1, 1];
+- the estimated target velocity (3), in the body frame;
+- the predicted intercept point (3), in the body frame.
 
-A `PPOTrainingWrapper` scales raw observations before they reach the policy, bringing most inputs into roughly `[−1, 1]`:
+The last six come from a **lead tracker** (`LeadHistoryBuffer` in `jsbsim_env/observations.py`). It keeps the last 0.3 s of observations, recovers the target velocity from the change of the relative position plus the aircraft's own motion, and predicts the intercept point as *target position + target velocity × time to go*. Time to go is distance divided by closing speed, capped at 40 s. All scales live in `observations.py`, and the trained models depend on them exactly.
 
-| Indices | Quantity | Scale |
+### Online adaptation
+
+`make_adaptive_ppo_policy(path)`, code in `jsbsim_env/adaptation.py`. Two rule-based parts wrap a frozen PPO policy. The weights are not updated during flight, and nothing is learned online. Both parts use only the onboard observation.
+
+```
+observation (13) → adaptive tracker → observation (19) → PPO → action → adapter → corrected action
+```
+
+**`OnlineAdaptiveLeadTracker`** replaces the basic lead tracker:
+
+- it predicts the next relative position and compares it with the real one; a prediction error above 0.45 m is treated as a gust and turned into a gust intensity from 0 to 1;
+- in gusts it smooths the target-velocity estimate, the more the stronger the gusts; in calm or steady wind its output is identical to the basic tracker;
+- it also estimates the closing speed relative to the ground, which grows in a tailwind.
+
+**`OnlineAeroAdapter`** adds small, bounded corrections to the PPO action:
+
+1. **Tailwind turn.** Turn radius grows with speed (R = v² / (g·tan φ)), so in a strong tailwind the plane turns too wide. When ground closing speed is above 56 m/s, the intercept point is more than 15° off the nose and the target is closer than 650 m, the throttle is reduced by 0.25 to 0.40.
+2. **Gust damping.** In gusts, corrections against the roll and pitch rates are added to the aileron and elevator (limited to ±0.15).
+3. **Final approach assist.** In gusts and within 180 m of the target, a small correction pulls the nose toward the intercept point (limited to ±0.18), and throttle is added if airspeed drops below 40 m/s.
+
+All thresholds and gains were tuned by hand. As the [results](#results) show, the adapter itself changes the success rate by at most one point; the gain in wind comes from training in wind.
+
+---
+
+## Training
+
+```bash
+python train.py --stage all --n-envs 6               # static -> moving -> wind
+python train.py --stage wind --init models/my_moving.zip
+python train.py --stage all --steps-scale 0.01       # quick smoke test
+```
+
+Training is a curriculum. Each stage starts from the model of the previous one:
+
+| Stage | Task | Observation | Hit radius and steps | Output |
+| --- | --- | --- | --- | --- |
+| `static` | static target, from scratch | 13 | 50 m (0.6 M) → 18 m (0.6 M) → 10 m (0.8 M) | `ppo_intercept_static.zip` |
+| `moving` | moving, turning target | 19 | 18 m (0.5 M) → 10 m (2 M) | `ppo_intercept_moving.zip` |
+| `finetune` | moving target, half the envs fly only fast (18–25 m/s), sharply turning (1.5–3°/s) targets | 19 | 10 m (1.5 M) | `ppo_intercept_moving.zip` |
+| `wind` | moving target in random wind; half the envs fly hard targets | 19 | 10 m (1 M) | `ppo_intercept_wind.zip` |
+| `vertical` | optional polish with a stronger vertical shaping | 19 | 10 m (0.5 M) | `ppo_intercept_moving.zip` |
+
+`all` runs `static → moving → wind`. `finetune` and `vertical` run only on their own.
+
+Notes:
+
+- **Static → moving.** The 13-input weights are copied into a 19-input network; the six new input columns start at zero (`warm_start_13_to_19`).
+- **Wind stage.** `WindDomainRandomizationWrapper` draws a weather regime for every episode: 20% calm, 25% moderate wind, 30% strong wind with drafts, 25% strong wind with heavy gusts. This stage already uses the adaptive tracker, but not the action adapter.
+- **Model selection.** Every 100 000 steps the model is tested on 50 fixed episodes at the final hit radius. The best one by success rate is saved; the last weights are saved as `*_last.zip`. A model that would be overwritten is first copied to `models/backup/`.
+- **Logging.** TensorBoard logs go to `tensorboard_logs/` (`tensorboard --logdir tensorboard_logs`).
+
+### Reward shaping (training only)
+
+Added to the environment reward by the wrappers in `jsbsim_env/wrappers.py`:
+
+| Term | Static target | Moving target |
 | --- | --- | --- |
-| 0–6 | roll, pitch, sin/cos ψ, p, q, r | ×1.0 |
-| 7 | airspeed | ×0.02 |
-| 8 | height AGL | ×0.001 |
-| 9 | vertical speed | ×0.05 |
-| 10–12 | target forward / right / down | ×0.001 |
+| Nose on the target / intercept point | +0.08 × cos(angle) | +0.06 × cos(angle) |
+| Off-centre penalty | −0.02 far, −0.10 inside 150 m | −0.03 far, −0.14 inside 250 m |
+| Control effort | −0.005 × Σ\|action\| | −0.004 × Σ\|action\| |
+| Low airspeed | – | −0.005 per m/s below 38 m/s |
+| Closest-pass bonus, once per episode | up to +15 | up to +25 |
 
-The same scales are applied at inference time in `make_ppo_policy`, so the loaded model always sees identically scaled inputs.
+The `vertical` and `wind` stages weight the vertical error 3 times more and pull harder toward the centre (−0.18 inside 300 m).
 
-**Reward shaping** (training only, applied on top of the base environment reward)
-
-| Term | Formula | Weight |
-| --- | --- | --- |
-| Alignment bonus | `forward / distance` | +0.08 |
-| Offset penalty | `hypot(right, down) / distance` | −0.02 |
-| Control penalty | `Σ\|action\|` | −0.005 |
-
-The alignment bonus rewards pointing directly at the target; the offset penalty discourages lateral/vertical misalignment; the control penalty suppresses chattery surface inputs.
-
-**Hyperparameters**
+### PPO hyperparameters
 
 | Parameter | Value |
 | --- | --- |
-| Learning rate | 3 × 10⁻⁴ |
-| n\_steps | 2 048 |
-| Batch size | 64 |
-| n\_epochs | 10 |
-| γ | 0.99 |
-| GAE λ | 0.95 |
+| n_steps | 2 048 per env |
+| Batch size | 128 |
+| Epochs | 10 |
+| γ / GAE λ | 0.99 / 0.95 |
 | Clip range | 0.2 |
-| Entropy coef | 0.005 |
-| Total timesteps | 1 200 000 |
-
-Checkpoints are saved every 100 000 steps to `models/`. See the **Quick start** section for the training command.
-
-## Visualization
-
-`jsbsim_env/visualize.py` is a small standalone Plotly library. It runs no simulation and works with any trajectories you pass in:
-
-- **`plot_paths`** draws a static 3D scene. Trajectories are lines with a marker at the start, and points such as targets are drawn as markers.
-- **`animate_paths`** plays the flight back in real time, with play (1× and 0.25×), pause and a time slider.
-
-Both functions accept NED or ENU coordinates, display East / North / Up in metres, and write a standalone HTML file.
-
-> Plotly is loaded from a CDN, so viewing the HTML files requires an internet connection.
-
-\<!-- TODO: add a screenshot or GIF of flight\_live.html -->
+| Learning rate | linear decay: 1.5e-4 → 1e-5 (`static`, `moving`), 5e-5 → 5e-6 (fine-tuning stages) |
+| Entropy coefficient | 0.004 (`static`, `moving`), 0.002 (fine-tuning stages) |
+| Exploration std | log std reset to −1.6 (`moving`) and −1.8 (fine-tuning stages) |
 
 ---
+
+## Evaluation
+
+`jsbsim_env/evaluate.py` runs one episode per seed, so every policy flies exactly the same scenarios. A policy is any function `obs -> action`:
+
+```python
+from jsbsim_env.evaluate import evaluate_policy, summarize
+from jsbsim_env.policies import make_pure_pursuit
+from jsbsim_env.scenarios import MOVING_TARGET_CONFIG
+
+episodes = evaluate_policy(make_pure_pursuit(), seeds=range(20), config=MOVING_TARGET_CONFIG)
+print(summarize(episodes)["sr"])
+```
+
+| Metric | Definition | Better |
+| --- | --- | --- |
+| **Success rate (SR)** | share of episodes with a hit, with a 95% Wilson interval | ↑ |
+| **Time to intercept (TTI)** | mean time to the hit, over hits only | ↓ |
+| **Miss distance** | closest distance to the target in an episode; reported over all episodes and over failed episodes only | ↓ |
+| **Control smoothness** | mean \|aₜ − aₜ₋₁\| over all controls | ↓ |
+
+---
+
+## Limitations
+
+- **The adaptation is rule-based.** JSBSim is not differentiable, so the gradient-based adaptation of *Learning on the Fly* could not be built. The policy weights stay frozen in flight, and the hand-made rules add at most one point of success rate.
+- **The intercept point assumes the target flies straight.** The plane overshoots turning targets; a turn-aware estimate is the next fix.
+- **Target paths are simple:** constant speed and constant turn rate, in level flight.
+- **Strong wind and gusts** remain the weakest regimes (about 0.8 success rate).
+- **Perfect sensors, one simulator.** All tests run in JSBSim with noise-free observations.
 
 ## Project structure
 
 ```
 FixedWingInterceptionRL/
 ├── jsbsim_env/
-│   ├── __init__.py          # registers jsbsim_env/Intercept-v0
+│   ├── __init__.py            # registers jsbsim_env/Intercept-v0
 │   ├── envs/
-│   │   ├── __init__.py
-│   │   └── intercept.py     # InterceptEnv, InterceptConfig, EndReason
-│   ├── evaluate_p.py        # metrics and baseline policies
-│   ├── pure_pursuit.py      # geometric guidance baseline
-│   ├── ppo_policy.py        # SB3 PPO inference wrapper
-│   └── visualize.py         # 3D plots and animations (Plotly)
-├── tests/
-│   └── test_intercept_env.py
-├── demo_p.py                # evaluation + 3D demo flight
-├── train_ppo.py             # PPO training script
-├── pyproject.toml
-└── .pre-commit-config.yaml
+│   │   ├── intercept.py       # InterceptEnv, InterceptConfig, EndReason
+│   │   ├── render.py          # 2D renderer (top view + altitude)
+│   │   └── flat_earth.xml     # flat-earth planet file for JSBSim
+│   ├── policies/
+│   │   ├── pure_pursuit.py    # Pure Pursuit baseline
+│   │   └── ppo.py             # PPO policies (frozen and adaptive)
+│   ├── observations.py        # observation scaling and lead tracker
+│   ├── adaptation.py          # online adaptation (tracker + action adapter)
+│   ├── wrappers.py            # training wrappers and reward shaping
+│   ├── training.py            # training stages
+│   ├── scenarios.py           # target and wind configurations
+│   └── evaluate.py            # episodes and metrics
+├── models/                    # final moving and wind models
+├── eval_plots/                # benchmark plots and demo images
+├── tests/test_intercept_env.py
+├── train.py                   # training entry point
+├── evaluate.py                # benchmark entry point
+├── final_demo.py              # interactive 3D web demo
+├── moving_target_demo.py      # static demo images and GIF
+└── pyproject.toml
 ```
 
 ## Development
@@ -372,9 +465,9 @@ ruff format .        # format
 
 | Member | Role | Responsibilities |
 | --- | --- | --- |
-| **Stanislav Konovalenko** | Simulation and environment | JSBSim setup and aircraft model stability, moving target generator (linear and sinusoidal trajectories), early termination rules (ground collision, critical angles) |
-| **Roman Pempus** | RL logic, PPO and baseline | Action and observation spaces, reward shaping, Gymnasium wrapper, offline PPO training, Pure Pursuit baseline |
-| **Bohdan Pavlunyshyn** | Infrastructure, metrics and visualization | Repository structure and configuration, evaluation metrics and TensorBoard / W&B tracking, flight trajectory visualization |
+| **Stanislav Konovalenko** | Simulation and environment | JSBSim setup and aircraft model stability, moving target generator, early termination rules |
+| **Roman Pempus** | RL logic, PPO and baseline | Action and observation spaces, reward shaping, Gymnasium wrapper, PPO training, Pure Pursuit baseline |
+| **Bohdan Pavlunyshyn** | Infrastructure, metrics and visualization | Repository structure and configuration, evaluation metrics and tracking, flight trajectory visualization |
 
 **Mentor:** Vladyslav Humennyi
 
