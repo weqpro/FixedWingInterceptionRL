@@ -4,7 +4,7 @@ Compares Pure Pursuit vs. Moving PPO across 3 distinct scenarios and exports:
   1. eval_plots/demo_3d_scenarios.png      (3D flight paths + closing distance curves)
   2. eval_plots/demo_intercept_animation.gif (animated top-down pursuit comparison)
 
-Safe to run while train_moving_ppo.py is still running (auto-falls back to latest checkpoint).
+Safe to run while `train.py --stage moving` is still running (auto-falls back to latest checkpoint).
 """
 
 from __future__ import annotations
